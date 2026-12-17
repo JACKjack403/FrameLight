@@ -1,0 +1,10 @@
+*.exe
+*.dll
+*.ico
+*.pdb
+*.log
+*.csv
+*.ini
+ApexCapture/
+**/results/
+**/live-*/
