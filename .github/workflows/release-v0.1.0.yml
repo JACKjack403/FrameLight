@@ -1,0 +1,25 @@
+name: Publish FrameLight v0.1.0
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release-v0.1.0.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'JACKjack403/FrameLight' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: JACKjack403/FrameLight
+    steps:
+      - name: Verify the Windows archive and publish the release
+        run: |
+          set -euo pipefail
+          file=FrameLight-v0.1.0-win-x64.zip
+          commit=b1b83469e5bf7daedeca68e44315244282146806
+          gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GH_REPO/contents/downloads/$file?ref=$commit" > "$file"
+          echo "75e23d42ac2ff330fffd0897377ca4f8f081f63df9938ee0c7b5ac94ba6eb413  $file" > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          gh release create v0.1.0 "$file" SHA256SUMS.txt --target "$commit" --title 'FrameLight v0.1.0 ⚡ 掉帧，见红。 | Windows x64' --notes '下载 FrameLight-v0.1.0-win-x64.zip，完整解压后双击 Start-FrameLight.exe。需要匹配的 Intel Graphics Software 和 PresentMon 服务，程序未签名。详见 [兼容性与 ROG 幻 16 Air GU605CM 周期性掉帧排查](https://github.com/JACKjack403/FrameLight#readme)。'
