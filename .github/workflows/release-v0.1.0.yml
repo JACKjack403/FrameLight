@@ -22,4 +22,24 @@ jobs:
           gh api --jq '.content' "repos/$GH_REPO/contents/downloads/$file?ref=$commit" | base64 --decode > "$file"
           echo "75e23d42ac2ff330fffd0897377ca4f8f081f63df9938ee0c7b5ac94ba6eb413  $file" > SHA256SUMS.txt
           sha256sum -c SHA256SUMS.txt
-          gh release create v0.1.0 "$file" SHA256SUMS.txt --target "$commit" --title 'FrameLight v0.1.0 ⚡ 掉帧，见红。 | Windows x64' --notes '下载 FrameLight-v0.1.0-win-x64.zip，完整解压后双击 Start-FrameLight.exe。需要匹配的 Intel Graphics Software 和 PresentMon 服务，程序未签名。详见 [兼容性与 ROG 幻 16 Air GU605CM 周期性掉帧排查](https://github.com/JACKjack403/FrameLight#readme)。'
+          title='FrameLight v0.1.0 ⚡ 掉帧，见红。 | When FPS drops, the numbers turn red. · Windows x64'
+          cat > notes.md <<'NOTES'
+          **Windows x64 免编译版 · Ready to run**
+
+          下载 `FrameLight-v0.1.0-win-x64.zip`，完整解压到可写目录，双击 **Start-FrameLight.exe**。帧率骤降时，FPS 和 1% Low 会同时变红。
+
+          Download `FrameLight-v0.1.0-win-x64.zip`, extract the entire archive to a writable folder and double-click **Start-FrameLight.exe**. Both FPS and 1% Low turn red when the frame rate drops sharply.
+
+          **兼容性 · Compatibility**
+
+          需要匹配的 Intel Graphics Software 和 PresentMon 服务。首次启动会校验并复制本机 Intel 客户端。程序未签名。
+
+          Requires a compatible Intel Graphics Software installation and its PresentMon service. On first launch, the launcher verifies and copies the Intel client from your PC. The executables are unsigned.
+
+          [ROG 幻 16 Air GU605CM 周期性掉帧排查 · Troubleshoot periodic stutter on the ROG Zephyrus G16 GU605CM](https://github.com/JACKjack403/FrameLight#readme)
+          NOTES
+          if gh release view v0.1.0 >/dev/null; then
+            gh release edit v0.1.0 --title "$title" --notes-file notes.md
+          else
+            gh release create v0.1.0 "$file" SHA256SUMS.txt --target "$commit" --title "$title" --notes-file notes.md
+          fi
