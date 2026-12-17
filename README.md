@@ -6,7 +6,7 @@
 
 ## Windows x64 免编译版
 
-[下载 FrameLight v0.1.0 ZIP](https://github.com/JACKjack403/FrameLight/raw/main/downloads/FrameLight-v0.1.0-win-x64.zip) · [版本记录](https://github.com/JACKjack403/FrameLight/releases)
+[下载 FrameLight v0.1.0 ZIP](https://github.com/JACKjack403/FrameLight/releases/download/v0.1.0/FrameLight-v0.1.0-win-x64.zip) · [版本记录](https://github.com/JACKjack403/FrameLight/releases)
 
 完整解压到可写目录，双击 **Start-FrameLight.exe**。首次运行通过 Windows PowerShell 查询本机 Intel Graphics Software，校验并复制匹配的客户端到解压目录，启动器随后退出。无需 Python、编译器或管理员权限。程序未做代码签名。
 

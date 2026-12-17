@@ -1,11 +1,14 @@
+# 本地构建产物
 *.exe
 *.dll
 *.ico
 *.pdb
+/dist/
+
+# 本机配置和测试记录
 *.log
 *.csv
 *.ini
 ApexCapture/
 **/results/
 **/live-*/
-/dist/

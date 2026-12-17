@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Windows.Forms;
 
 class Launcher {
+    // 首次启动时只复制与采帧进程校验值一致的 Intel 客户端。
     const string Digest="B63DBB9C6A6BA48BFE06FD0F65D6732B4AC3FE84F016384731F8C94B4A7C418C";
     static bool Matches(string file) {
         if(!File.Exists(file)) return false;

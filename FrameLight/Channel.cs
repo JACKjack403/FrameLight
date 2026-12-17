@@ -13,8 +13,7 @@ namespace FrameLight {
         public bool Red;
     }
 
-    // A shared page for this particular foreground PID. No disk tailing,
-    // per-frame IPC, pipe backlog, or dependency of the recorder on this UI.
+    // 每个前台游戏进程使用独立共享页。浮窗只读最新结果，记录器无需等待界面。
     internal sealed class Channel : IDisposable {
         public const int DisplayInterval=100;
         readonly MemoryMappedFile file;
