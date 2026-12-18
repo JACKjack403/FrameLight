@@ -7,10 +7,11 @@ namespace FrameLight
 {
     internal static class DetectionTest
     {
+        static Detection list = new Detection();
         static int cases;
         static void Expect(string path, string cls, string expected)
         {
-            string actual = Detection.Identify(path, cls);
+            string actual = list.Identify(path, cls);
             if (actual != expected) throw new Exception(path + ": " + actual + " expected " + expected);
             cases++;
         }
@@ -36,16 +37,19 @@ namespace FrameLight
             Expect("YuanShen.exe", "", null);
             const string epic = @"{""InstallLocation"":""D:\\Epic Games\\Alpine"",""AppCategories"":[""games"",""applications""],""LaunchExecutable"":""Bin/Alpine.exe"",""DisplayName"":""Alpine""}";
             const string exe = @"D:\Epic Games\Alpine\Bin\Alpine.exe";
-            if (Detection.EpicEntry(epic, exe, false) != "Alpine" ||
-                Detection.EpicEntry(epic.Replace("games", "tools"), exe, true) != null ||
-                Detection.EpicEntry(epic, exe.Replace("Bin", "Other"), false) != null ||
-                Detection.EpicEntry(epic, exe.Replace("Alpine\\", "Alpine2\\"), true) != null)
-                throw new Exception("Epic manifest filtering");
-            cases += 4;
+            string drive = Path.GetPathRoot(Path.GetTempPath()).Substring(0,2);
+            string epicPath = exe.Replace("D:", drive);
+            string json = epic.Replace("D:", drive);
+            list.AddEpic(json.Replace("games", "tools"));
+            Expect(epicPath, "", null);
+            list.AddEpic(json);
+            Expect(epicPath, "", "Alpine");
+            Expect(epicPath.Replace("Bin", "Other"), "", null);
+            Expect(epicPath.Replace("Alpine\\", "Alpine2\\"), "UnityWndClass", null);
             const string ea = @"<game><filePath>[INSTALLDIR]\bin\Alpine.exe</filePath></game>";
-            if (!Detection.EaEntry(ea, @"bin\Alpine.exe") || Detection.EaEntry(ea, "pine.exe"))
-                throw new Exception("EA manifest filtering");
-            cases += 2;
+            list.AddEa(@"D:\EA\Alpine", ea);
+            Expect(@"D:\EA\Alpine\bin\Alpine.exe", "", "Alpine");
+            Expect(@"D:\EA\Alpine\pine.exe", "", null);
             string temp = Path.Combine(Path.GetTempPath(), "FrameLightDetectionTest-" + Guid.NewGuid().ToString("N"));
             string game = Path.Combine(temp, "Games");
             string data = Path.Combine(game, "Demo_Data");
@@ -56,12 +60,20 @@ namespace FrameLight
             {
                 File.WriteAllText(dll, "");
                 File.WriteAllText(marker, "");
+                File.WriteAllText(Path.Combine(game, "Demo.exe"), "");
+                Expect(Path.Combine(game, "Demo.exe"), "UnityWndClass", null);
+                list.AddEngineFolder(game, false);
+                File.Delete(marker);
                 Expect(Path.Combine(game, "Demo.exe"), "UnityWndClass", "Demo");
                 Expect(Path.Combine(game, "Demo.exe"), "QtWindow", null);
                 Expect(Path.Combine(game, "Test.exe"), "UnityWndClass", null);
+                list = new Detection();
+                list.AddEngineFolder(game, false);
+                Expect(Path.Combine(game, "Demo.exe"), "UnityWndClass", null);
             }
             finally
             {
+                File.Delete(Path.Combine(game, "Demo.exe"));
                 File.Delete(dll);
                 File.Delete(marker);
                 Directory.Delete(data);
@@ -75,13 +87,24 @@ namespace FrameLight
                 Stopwatch watch = Stopwatch.StartNew();
                 foreach (uint id in new uint[] { 1172470, 431960, 1905180, 646570, 391540, 870780, 403640 })
                 {
-                    bool exact;
-                    bool? got = Detection.SteamGame(id, "UNDERTALE.exe", out exact);
+                    string fields;
+                    bool? got = Detection.SteamGame(home, id, out fields);
+                    bool exact = fields.IndexOf("\0UNDERTALE.exe\0", StringComparison.OrdinalIgnoreCase) >= 0;
                     if (got != (id != 431960 && id != 1905180) || exact != (id == 391540))
                         throw new Exception("Steam category or metadata mismatch " + id + " " + got + " " + exact);
                 }
                 Console.WriteLine("Steam v42 checks passed in {0:0.0}ms", watch.Elapsed.TotalMilliseconds);
                 watch.Restart();
+                list = Detection.Scan();
+                Console.WriteLine("Scan: {0:0.0}ms, partial={1}", watch.Elapsed.TotalMilliseconds, list.Partial);
+                watch.Restart();
+                string planet = (string)Registry.GetValue(@"HKEY_CURRENT_USER\Software\miHoYo\HYP\1_1\hyg_cn", "GameInstallPath", null);
+                if (planet != null) {
+                    Expect(Path.Combine(planet, "PetitPlanet.exe"), "UnityWndClass", "星布谷地");
+                    Expect(Path.Combine(planet, "PetitPlanet.exe"), "", "星布谷地");
+                    Expect(Path.Combine(planet, "UnityCrashHandler64.exe"), "", null);
+                    Expect(Path.Combine(planet, "Unrelated.exe"), "UnityWndClass", null);
+                }
                 Expect(Path.Combine(home, @"steamapps\common\Control\Control_DX12.exe"), "GameWindow", "Control Ultimate Edition");
                 Expect(Path.Combine(home, @"steamapps\common\SlayTheSpire\SlayTheSpire.exe"), "", "Slay the Spire");
                 Expect(Path.Combine(home, @"steamapps\common\Control\VC_redist.x64.exe"), "", null);

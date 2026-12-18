@@ -7,9 +7,9 @@ using Microsoft.Win32;
 
 namespace FrameLight
 {
-    // Called off the UI thread when the foreground process changes.
+    // Build on a worker, then publish a read-only snapshot to the tray.
     // No process enumeration, process memory, graphics queries, timers or network lookups.
-    internal static class Detection
+    internal sealed class Detection
     {
         const StringComparison CI = StringComparison.OrdinalIgnoreCase;
         const string SteamMarker = @"\steamapps\common\";
@@ -27,16 +27,15 @@ namespace FrameLight
             "start_protected_game", "playgtav", "gta5_enhanced_be", "hoyoplay", "explorer"
         };
 
-        public static string Identify(string exePath, string windowClass)
+        public string Identify(string exePath, string windowClass)
         {
-            // Incomplete or changing installation files are normal during updates.
+            // Only names, window classes and cached paths are consulted here.
             try { return IdentifyLocal(exePath, windowClass ?? ""); }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
             catch (ArgumentException) { }
             catch (NotSupportedException) { }
             catch (System.Security.SecurityException) { }
-            catch (RegexMatchTimeoutException) { }
             return null;
         }
 
@@ -46,7 +45,7 @@ namespace FrameLight
                    (path[2] == '\\' || path[2] == '/');
         }
 
-        static string IdentifyLocal(string path, string cls)
+        string IdentifyLocal(string path, string cls)
         {
             if (!LocalPath(path) || !path.EndsWith(".exe", CI) || cls == "#32770" ||
                 cls.StartsWith("Chrome_WidgetWin", CI) || cls.StartsWith("MozillaWindow", CI) ||
@@ -58,60 +57,202 @@ namespace FrameLight
                 case "yuanshen": case "genshinimpact": return "原神";
                 case "r5apex": case "r5apex_dx11": case "r5apex_dx12": return "Apex";
             }
-            if (Other.Contains(stem) || path.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.Windows) + "\\", CI) ||
+            if (Other.Contains(stem) || path.StartsWith(WindowsRoot, CI) ||
                 path.IndexOf(@"\wallpaper_engine\", CI) >= 0 || path.IndexOf(@"\OBS Studio\", CI) >= 0 ||
                 path.IndexOf(@"\__Installer\", CI) >= 0 || path.IndexOf(@"\_CommonRedist\", CI) >= 0) return null;
             foreach (string pattern in Helpers) if (stem.IndexOf(pattern, CI) >= 0) return null;
-            string dir = Path.GetDirectoryName(path);
-            bool unity = cls.Equals("UnityWndClass", CI) && File.Exists(Path.Combine(dir, "UnityPlayer.dll")) &&
-                         File.Exists(Path.Combine(dir, stem + @"_Data\globalgamemanagers"));
+            string name;
+            bool engine = cls.Equals("UnityWndClass", CI) || cls.Equals("Engine", CI) || cls.StartsWith("Godot", CI);
+            if (games.TryGetValue(path, out name)) return engine || !engineOnly.Contains(path) ? name : null;
             bool unreal = cls.Equals("UnrealWindow", CI) && stem.EndsWith("-Shipping", CI) &&
-                          dir.IndexOf(@"\Binaries\Win", CI) >= 0;
-            bool godot = (cls.Equals("Engine", CI) || cls.StartsWith("Godot", CI)) &&
-                         File.Exists(Path.ChangeExtension(path, ".pck"));
-            bool engine = unity || unreal || godot;
+                          path.IndexOf(@"\Binaries\Win", CI) >= 0;
+            if (engine || unreal)
+                for (string dir = Path.GetDirectoryName(path); dir != null; dir = Path.GetDirectoryName(dir))
+                    if (roots.TryGetValue(dir, out name)) return name;
+            return unreal && path.IndexOf(SteamMarker, CI) < 0 ? stem : null;
+        }
 
-            int marker = path.IndexOf(SteamMarker, CI);
-            if (marker >= 0)
-            {
-                int end = path.IndexOf('\\', marker + SteamMarker.Length);
-                if (end <= marker + SteamMarker.Length) return null;
-                string root = path.Substring(0, end);
-                string apps = Path.GetDirectoryName(Path.GetDirectoryName(root));
-                Product product = SteamProduct(apps, Path.GetFileName(root));
-                if (product == null || product.Id == 431960 || product.Id == 1905180) return null;
-                bool exact;
-                bool? game = SteamGame(product.Id, path.Substring(end + 1), out exact);
-                if (game == false) return null;
-                if (engine || (game == true && (exact || File.Exists(Path.Combine(dir, "steam_api64.dll")) ||
-                    File.Exists(Path.Combine(dir, "steam_api.dll"))))) return product.Name;
-                return null;
-            }
+        static readonly string WindowsRoot = Environment.GetFolderPath(Environment.SpecialFolder.Windows) + "\\";
+        readonly Dictionary<string,string> games = new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+        readonly Dictionary<string,string> roots = new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+        readonly HashSet<string> engineOnly = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        public bool Partial { get; private set; }
 
-            // Only query store metadata for a foreground candidate. Never crawl a library tree.
-            bool epic = path.IndexOf(@"\Epic Games\", CI) >= 0 || Directory.Exists(Path.Combine(dir, ".egstore"));
-            if (epic)
+        // A locked or corrupt entry must not hide other games.
+        void TryRead(Action read)
+        {
+            try { read(); }
+            catch (IOException) { Partial = true; }
+            catch (UnauthorizedAccessException) { Partial = true; }
+            catch (ArgumentException) { Partial = true; }
+            catch (NotSupportedException) { Partial = true; }
+            catch (System.Security.SecurityException) { Partial = true; }
+            catch (RegexMatchTimeoutException) { Partial = true; }
+        }
+
+        static string Folder(string path)
+        {
+            if (!LocalPath(path) || !Char.IsLetter(path[0])) return null;
+            string dir = Path.GetFullPath(path).TrimEnd('\\');
+            return dir.Length > 3 && new DriveInfo(dir.Substring(0,3)).DriveType == DriveType.Fixed ? dir : null;
+        }
+
+        void Files(string dir, string pattern, int limit, Action<string> visit)
+        {
+            if (dir == null || !Directory.Exists(dir)) return;
+            foreach (string file in Directory.EnumerateFiles(dir, pattern))
             {
-                string match = EpicProduct(path, engine);
-                if (match != null) return match;
+                if (--limit < 0) { Partial = true; break; }
+                TryRead(delegate { visit(file); });
             }
-            string eaFile = Path.Combine(dir, @"__Installer\installerdata.xml");
-            if (path.IndexOf(@"\EA Games\", CI) >= 0 || path.IndexOf(@"\Origin Games\", CI) >= 0 ||
-                File.Exists(eaFile))
+        }
+
+        void Children(RegistryKey parent, string key, Action<RegistryKey> visit)
+        {
+            using (var root = parent.OpenSubKey(key))
             {
-                for (var parent = new DirectoryInfo(dir); parent != null && parent.Parent != null;
-                     parent = parent.Parent)
-                {
-                    string xml = Path.Combine(parent.FullName, @"__Installer\installerdata.xml");
-                    if (!File.Exists(xml)) continue;
-                    string relative = path.Substring(parent.FullName.Length + 1);
-                    if (engine || EaEntry(ReadSmall(xml), relative)) return parent.Name;
+                if (root == null) return;
+                foreach (string name in root.GetSubKeyNames())
+                    TryRead(delegate {
+                        using (var child = root.OpenSubKey(name))
+                            if (child != null) visit(child);
+                    });
+            }
+        }
+
+        public static Detection Scan()
+        {
+            var list = new Detection();
+            list.TryRead(delegate {
+                list.Children(Registry.CurrentUser, @"Software\miHoYo\HYP", channel =>
+                    list.Children(channel, "", game => list.AddEngineFolder(game.GetValue("GameInstallPath") as string, true)));
+            });
+            list.TryRead(list.Steam);
+            list.TryRead(list.Epic);
+            foreach (string key in new[]{@"Software\", @"Software\WOW6432Node\"})
+            {
+                list.TryRead(delegate {
+                    list.Children(Registry.LocalMachine, key + "EA Games", game =>
+                        list.Ea(game.GetValue("Install Dir") as string));
+                });
+                foreach (var hive in new[]{Registry.LocalMachine, Registry.CurrentUser})
+                    list.TryRead(delegate {
+                        list.Children(hive, key + @"Microsoft\Windows\CurrentVersion\Uninstall", game => {
+                            string path = game.GetValue("InstallLocation", null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
+                            if (!LocalPath(path) || path.IndexOf(SteamMarker, CI) >= 0) return;
+                            string publisher = game.GetValue("Publisher") as string;
+                            if (path.IndexOf(@"\EA Games\", CI) >= 0 || path.IndexOf(@"\Origin Games\", CI) >= 0 ||
+                                (publisher != null && publisher.StartsWith("Electronic Arts", CI))) list.Ea(path);
+                            else if (path.IndexOf(@"\Games\", CI) >= 0 || path.IndexOf(@"\Game\", CI) >= 0 ||
+                                     path.IndexOf(@"\游戏\", CI) >= 0) list.AddEngineFolder(path, false);
+                        });
+                    });
+            }
+            return list;
+        }
+
+        internal void AddEngineFolder(string path, bool launcher)
+        {
+            string dir = Folder(path);
+            Files(dir, "*.exe", 64, exe => {
+                string stem = Path.GetFileNameWithoutExtension(exe);
+                string data = Path.Combine(dir, stem + "_Data");
+                if (!File.Exists(Path.Combine(data, "globalgamemanagers")) &&
+                    !(launcher && Directory.Exists(data)) && !File.Exists(Path.ChangeExtension(exe, ".pck"))) return;
+                games[exe] = stem;
+                if (!launcher) engineOnly.Add(exe);
+                else {
+                    string info = Path.Combine(data, "app.info");
+                    if (!File.Exists(info)) return;
+                    using (var reader = new StringReader(ReadSmall(info))) {
+                        reader.ReadLine();
+                        string title = reader.ReadLine();
+                        if (!String.IsNullOrWhiteSpace(title) && title.Length <= 100) games[exe] = title.Trim();
+                    }
                 }
+            });
+        }
+
+        void Ea(string path)
+        {
+            string dir = Folder(path);
+            if (dir == null || roots.ContainsKey(dir)) return;
+            string file = Path.Combine(dir, @"__Installer\installerdata.xml");
+            if (!File.Exists(file)) return;
+            AddEa(dir, ReadSmall(file));
+        }
+
+        internal void AddEa(string dir, string xml)
+        {
+            string name = roots[dir] = Path.GetFileName(dir);
+            foreach (Match m in Regex.Matches(xml, @"<filePath\b[^>]*>\s*([^<]+)</filePath>",
+                                              RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(50))) {
+                string relative = m.Groups[1].Value.Trim().Trim('"').Replace('/', '\\');
+                if (relative.StartsWith(@"[INSTALLDIR]\", CI)) relative = relative.Substring(@"[INSTALLDIR]\".Length);
+                AddLaunch(dir, relative, name);
             }
-            // A Unity or Godot window alone can also be a creative tool.
-            if (unreal || (engine && (path.IndexOf(@"\Games\", CI) >= 0 ||
-                path.IndexOf(@"\Game\", CI) >= 0 || path.IndexOf(@"\游戏\", CI) >= 0))) return stem;
-            return null;
+        }
+
+        void AddLaunch(string dir, string relative, string name)
+        {
+            if (!relative.EndsWith(".exe", CI) || relative.StartsWith(@"\\", CI)) return;
+            string exe = Path.GetFullPath(Path.Combine(dir, relative));
+            if (exe.StartsWith(dir + "\\", CI)) games[exe] = name;
+        }
+
+        void Epic()
+        {
+            string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+                                         @"Epic\EpicGamesLauncher\Data\Manifests");
+            Files(folder, "*.item", 512, file => AddEpic(ReadSmall(file)));
+        }
+
+        internal void AddEpic(string json)
+        {
+            string dir = Folder(Field(json, "InstallLocation", true));
+            if (dir == null) return;
+            string main = Field(json, "MainGameAppName", true);
+            if (main.Length > 0 && !main.Equals(Field(json, "AppName", true), CI)) return;
+            if (!Regex.IsMatch(json, @"""AppCategories""\s*:\s*\[[^\]]*""games""", RegexOptions.IgnoreCase,
+                TimeSpan.FromMilliseconds(50))) return;
+            string name = Field(json, "DisplayName", true);
+            if (name.Length == 0) name = Path.GetFileName(dir);
+            roots[dir] = name;
+            AddLaunch(dir, Field(json, "LaunchExecutable", true), name);
+        }
+
+        void Steam()
+        {
+            string home = Folder(Registry.GetValue(@"HKEY_CURRENT_USER\Software\Valve\Steam", "SteamPath", null) as string);
+            if (home == null) return;
+            var libraries = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {home};
+            string vdf = Path.Combine(home, @"steamapps\libraryfolders.vdf");
+            if (File.Exists(vdf)) TryRead(delegate {
+                foreach (Match m in Regex.Matches(ReadSmall(vdf), @"""path""\s+""([^""]+)""")) {
+                    string dir = Folder(m.Groups[1].Value.Replace(@"\\", @"\"));
+                    if (dir != null) libraries.Add(dir);
+                }
+            });
+            foreach (string dir in libraries) TryRead(delegate {
+                string apps = Path.Combine(dir, "steamapps");
+                Files(apps, "appmanifest_*.acf", 1500, file => {
+                    string text = ReadSmall(file);
+                    uint id;
+                    if (!UInt32.TryParse(Field(text, "appid", false), out id) || id == 431960 || id == 1905180) return;
+                    string folder = Field(text, "installdir", false), name = Field(text, "name", false);
+                    if (name.Length == 0 || folder.Length == 0 || folder != Path.GetFileName(folder) || folder == ".." || folder == ".") return;
+                    string root = Path.Combine(apps, "common", folder);
+                    string fields;
+                    bool? game = SteamGame(home, id, out fields);
+                    if (game == false) return;
+                    roots[root] = name;
+                    if (game != true) return;
+                    foreach (string relative in fields.Split('\0'))
+                        if (relative.EndsWith(".exe", CI)) TryRead(delegate { AddLaunch(root, relative, name); });
+                    if (File.Exists(Path.Combine(root, "steam_api64.dll")) || File.Exists(Path.Combine(root, "steam_api.dll")))
+                        Files(root, "*.exe", 64, exe => games[exe] = name);
+                });
+            });
         }
 
         static string ReadSmall(string file)
@@ -121,46 +262,6 @@ namespace FrameLight
                 return stream.Length <= 512 * 1024 ? reader.ReadToEnd() : "";
         }
 
-        static string EpicProduct(string path, bool engine)
-        {
-            string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
-                                         @"Epic\EpicGamesLauncher\Data\Manifests");
-            if (!Directory.Exists(folder)) return null;
-            int count = 0;
-            foreach (string file in Directory.EnumerateFiles(folder, "*.item"))
-            {
-                if (++count > 512) break;
-                string product = EpicEntry(ReadSmall(file), path, engine);
-                if (product != null) return product;
-            }
-            return null;
-        }
-
-        internal static bool EaEntry(string xml, string relative)
-        {
-            foreach (Match m in Regex.Matches(xml, @"<filePath\b[^>]*>\s*([^<]+)</filePath>",
-                         RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(50)))
-            {
-                string value = m.Groups[1].Value.Trim().Trim('"').Replace('/', '\\');
-                if (value.Equals(relative, CI) || value.EndsWith("\\" + relative, CI)) return true;
-            }
-            return false;
-        }
-
-        internal static string EpicEntry(string json, string path, bool engine)
-        {
-            string root = Field(json, "InstallLocation", true).Replace('/', '\\').TrimEnd('\\');
-            if (!LocalPath(root) || !path.StartsWith(root + "\\", CI)) return null;
-            string launch = Field(json, "LaunchExecutable", true).Replace('/', '\\');
-            string main = Field(json, "MainGameAppName", true);
-            if (main.Length > 0 && !main.Equals(Field(json, "AppName", true), CI)) return null;
-            if (!engine && !path.Equals(root + "\\" + launch, CI)) return null;
-            if (!Regex.IsMatch(json, @"""AppCategories""\s*:\s*\[[^\]]*""games""", RegexOptions.IgnoreCase,
-                TimeSpan.FromMilliseconds(50))) return null;
-            string name = Field(json, "DisplayName", true);
-            return name.Length > 0 ? name : Path.GetFileName(root);
-        }
-
         static string Field(string text, string key, bool json)
         {
             Match m = Regex.Match(text, "\"" + key + "\"" + (json ? @"\s*:\s*" : @"\s+") +
@@ -168,48 +269,12 @@ namespace FrameLight
             return m.Success ? Regex.Unescape(m.Groups[1].Value) : "";
         }
 
-        sealed class Product { public uint Id; public string Name; }
-        sealed class Library
-        {
-            public DateTime Stamp;
-            public Dictionary<string, Product> Products = new Dictionary<string, Product>(StringComparer.OrdinalIgnoreCase);
-        }
-        static readonly Dictionary<string, Library> Libraries = new Dictionary<string, Library>(StringComparer.OrdinalIgnoreCase);
-        static Product SteamProduct(string apps, string folder)
-        {
-            lock (Libraries)
-            {
-                DateTime stamp = Directory.GetLastWriteTimeUtc(apps);
-                Library library;
-                if (!Libraries.TryGetValue(apps, out library) || stamp != library.Stamp)
-                {
-                    library = new Library { Stamp = stamp };
-                    int count = 0;
-                    foreach (string acf in Directory.EnumerateFiles(apps, "appmanifest_*.acf"))
-                    {
-                        if (++count > 1500) break;
-                        string text = ReadSmall(acf);
-                        uint id;
-                        if (!UInt32.TryParse(Field(text, "appid", false), out id)) continue;
-                        string dir = Field(text, "installdir", false);
-                        string name = Field(text, "name", false);
-                        if (name.Length > 0 && dir.Length > 0) library.Products[dir] = new Product { Id = id, Name = name };
-                    }
-                    Libraries[apps] = library;
-                }
-                Product result;
-                return library.Products.TryGetValue(folder, out result) ? result : null;
-            }
-        }
-
         // Steam v42 stores one local metadata shard per MurmurHash3 bucket.
         // Layout reference https://github.com/xPaw/SteamAppInfo
         // Read only this product's small metadata record, never the whole app cache.
-        internal static bool? SteamGame(uint id, string relative, out bool exact)
+        internal static bool? SteamGame(string home, uint id, out string fields)
         {
-            exact = false;
-            string home = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Valve\Steam", "SteamPath", null) as string;
-            if (!LocalPath(home)) return null;
+            fields = "";
             uint h = id;
             unchecked
             {
@@ -253,9 +318,7 @@ namespace FrameLight
                         if (stop < 0) return null;
                         string type = Encoding.ASCII.GetString(payload, j + 5, stop - j - 5);
                         if (!type.Equals("game", CI) && !type.Equals("demo", CI)) return false;
-                        string fields = Encoding.UTF8.GetString(payload).Replace('/', '\\');
-                        exact = fields.IndexOf("\0" + relative + "\0", CI) >= 0 ||
-                                fields.IndexOf("\0.\\" + relative + "\0", CI) >= 0;
+                        fields = Encoding.UTF8.GetString(payload).Replace('/', '\\');
                         return true;
                     }
                     return null;

@@ -17,7 +17,7 @@ foreach ($state in @('settings','drop')) {
             if ($real.Size -ne $img.Size) { throw "Client size mismatch in $state" }
         }
         $s = $img.Width / 528.0
-        foreach ($box in @(@(454,44,42,25),@(374,205,106,30),@(294,291,182,32),@(243,355,233,32),@(434,469,42,25))) {
+        foreach ($box in @(@(454,44,42,25),@(374,205,106,30),@(294,291,182,32),@(243,355,233,32),@(216,459,260,32),@(216,515,260,32),@(353,588,123,34),@(434,656,42,25))) {
             $l = [int]($s*$box[0])
             $t = [int]($s*$box[1])
             $r = $l + [int]($s*$box[2])
@@ -38,7 +38,7 @@ foreach ($state in @('settings','drop')) {
             }
             if ($variation -lt 10) { throw "Control missing at $l,$t in $state" }
         }
-        Write-Output "$state passed 5 control checks"
+        Write-Output "$state passed 8 control checks"
     } finally {
         if ($real) { $real.Dispose() }
         $img.Dispose()

@@ -16,20 +16,21 @@ namespace FrameLight {
         readonly float s;
         Bitmap scene;
         bool alarm;
-        readonly Choice power, startup, font, drop, sample;
+        readonly Choice power, startup, font, drop, sample, fps, low, refresh;
+        string scanStatus="启动时自动刷新，安装新游戏后可手动刷新";
         readonly Timer reset=new Timer {Interval=2500};
         int D(float n){return (int)Math.Round(n*s);}
         Rectangle Box(int x,int y,int w,int h){return new Rectangle(D(x),D(y),D(w),D(h));}
-        public Preferences(Settings settings, Action change) {
+        public Preferences(Settings settings, Action change, Action refreshGames=null) {
             options=settings; changed=change;
             AutoScaleMode=AutoScaleMode.None;
             using(var g=Graphics.FromHwnd(IntPtr.Zero))s=Math.Max(1,g.DpiX/96f);
-            s=Math.Min(s,Math.Max(.8f,(Screen.PrimaryScreen.WorkingArea.Height-85)/558f));
+            s=Math.Min(s,Math.Max(.8f,(Screen.PrimaryScreen.WorkingArea.Height-85)/730f));
             DoubleBuffered=true; BackColor=Surface;
             Text="FrameLight"; Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             FormBorderStyle=FormBorderStyle.FixedSingle; MaximizeBox=false; MinimizeBox=false;
             StartPosition=FormStartPosition.CenterScreen;
-            ClientSize=new Size(D(528),D(554));
+            ClientSize=new Size(D(528),D(726));
             scene=Art.Preview(s);
             power=Add("游戏内帧率显示",Box(454,44,42,25),null,delegate(int i){options.Enabled=i==1;});
             sample=Add("预览掉帧",Box(374,205,106,30),new[]{"预览掉帧"},delegate(int i){
@@ -40,13 +41,19 @@ namespace FrameLight {
                 delegate(int i){options.FontSize=Settings.Fonts[i];});
             drop=Add("掉帧变红",Box(243,355,233,32),new[]{"15%","25%","35%","关"},
                 delegate(int i){options.Threshold=Settings.Drops[i];});
-            startup=Add("登录时启动",Box(434,469,42,25),null,delegate(int i){options.Auto=i==1;},false);
+            fps=Add("FPS 统计时长",Box(216,459,260,32),new[]{"0.1 秒","0.25 秒","0.5 秒","1 秒"},
+                delegate(int i){options.FpsMs=Settings.FpsWindows[i];});
+            low=Add("1% 统计时长",Box(216,515,260,32),new[]{"1 秒","2 秒","3 秒","5 秒"},
+                delegate(int i){options.LowMs=Settings.LowWindows[i];});
+            refresh=Add("刷新游戏列表",Box(353,588,123,34),new[]{"刷新游戏列表"},
+                delegate(int i){if(refreshGames!=null)refreshGames();},false);
+            startup=Add("登录时启动",Box(434,656,42,25),null,delegate(int i){options.Auto=i==1;},false);
             RefreshOptions();
         }
         Choice Add(string label, Rectangle bounds,string[] labels,Action<int> action,bool save=true) {
             Choice c=new Choice(s,labels){Bounds=bounds,AccessibleName=label,
                 BackColor=bounds.Top<D(101)?Surface:Color.White};
-            if(labels!=null && labels.Length==1) {
+            if(labels!=null && labels.Length==1 && bounds.Top<D(260)) {
                 // Copy the same scene pixels under the preview pill. Transparent
                 // WinForms buttons otherwise replay the parent's entire paint pass.
                 c.Scene=scene;
@@ -54,11 +61,13 @@ namespace FrameLight {
             }
             c.SelectItem=delegate(int i) {
                 bool oldEnabled=options.Enabled;
+                int oldFps=options.FpsMs, oldLow=options.LowMs;
                 int oldFont=options.FontSize, oldThreshold=options.Threshold;
                 try {
                     action(i);
                     if(save){options.Save();changed();}
                 } catch(Exception ex) {
+                    options.FpsMs=oldFps;options.LowMs=oldLow;
                     options.Enabled=oldEnabled;options.FontSize=oldFont;options.Threshold=oldThreshold;
                     MessageBox.Show(this,ex.Message,"FrameLight",MessageBoxButtons.OK,MessageBoxIcon.Warning);
                 }
@@ -67,11 +76,18 @@ namespace FrameLight {
             Controls.Add(c);
             return c;
         }
+        public void ScanState(bool busy, string status) {
+            refresh.Enabled=!busy;
+            scanStatus=status;
+            Invalidate(true);
+        }
         public void RefreshOptions() {
             power.Active=options.Enabled?1:0;
             startup.Active=options.Auto?1:0;
             font.Active=Array.IndexOf(Settings.Fonts,options.FontSize);
             drop.Active=Array.IndexOf(Settings.Drops,options.Threshold);
+            fps.Active=Array.IndexOf(Settings.FpsWindows,options.FpsMs);
+            low.Active=Array.IndexOf(Settings.LowWindows,options.LowMs);
             sample.Active=alarm?1:0;
             Invalidate(true);
         }
@@ -108,9 +124,17 @@ namespace FrameLight {
             string detail=options.Threshold==0?"掉帧时保持橙黄色。":
                 "相比前 5 秒，帧率下降 "+options.Threshold+"% 时，两行数字变红至少 2 秒。";
             Label(g,detail,D(12),false,Hint,Box(43,408,450,26));
-            Art.Round(g,Color.White,Box(32,450,464,62),D(16));
-            Label(g,"登录时启动",D(15),false,Main,Box(52,461,285,40));
-            Label(g,"FPS 为近 1 秒平均帧率，1% 为近 5 秒的低帧。",D(12),false,Hint,Box(43,518,450,22));
+            Art.Round(g,Color.White,Box(32,447,464,112),D(16));
+            Label(g,"FPS 统计时长",D(15),false,Main,Box(52,456,160,38));
+            Label(g,"1% 统计时长",D(15),false,Main,Box(52,512,160,38));
+            Art.Round(g,Color.White,Box(32,574,464,123),D(16));
+            using(Pen line=new Pen(Color.FromArgb(235,235,238),Math.Max(1,D(1)))) {
+                g.DrawLine(line,D(52),D(503),D(476),D(503));
+                g.DrawLine(line,D(52),D(637),D(476),D(637));
+            }
+            Label(g,"游戏识别",D(15),false,Main,Box(52,582,250,24));
+            Label(g,scanStatus,D(12),false,Hint,Box(52,605,294,22));
+            Label(g,"登录时启动",D(15),false,Main,Box(52,647,285,40));
         }
         protected override void Dispose(bool disposing) {
             if(disposing){reset.Dispose();if(scene!=null){scene.Dispose();scene=null;}}
@@ -194,6 +218,9 @@ namespace FrameLight {
                     using(var shadow=new SolidBrush(Color.FromArgb(36,20,22,26)))
                         g.FillEllipse(shadow,x-.5f,face.Top+pad+.5f,d+1,d+1);
                     g.FillEllipse(pressed?Brushes.WhiteSmoke:Brushes.White,x,face.Top+pad,d,d);
+                } else if(labels.Length==1 && Scene==null) {
+                    Art.Round(g,Color.FromArgb(pressed?212:over?221:232,239,255),face,D(9));
+                    Label(g,Enabled?labels[0]:"刷新中…",D(13),true,Enabled?Accent:Hint,ClientRectangle,true);
                 } else if(labels.Length==1) {
                     Art.Round(g,Color.FromArgb(pressed?196:over?255:235,250,251,253),face,face.Height/2f);
                     using(Brush b=new SolidBrush(active==1?Color.FromArgb(241,141,7):Color.FromArgb(244,68,61)))

@@ -1,7 +1,6 @@
 using System;
 using System.Diagnostics;
 using System.Drawing;
-using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using System.Windows.Forms;
@@ -47,7 +46,9 @@ namespace FrameLight {
         ToolStripMenuItem toggle, status;
         readonly Timer debounce=new Timer {Interval=180};
         readonly Timer updates=new Timer {Interval=Channel.DisplayInterval};
-        readonly Dictionary<string,string> cache=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+        Detection catalog=new Detection();
+        bool scanning;
+        string scanStatus;
         readonly RegisteredWaitHandle reopen;
         readonly int me=Process.GetCurrentProcess().Id;
         IntPtr hook, target;
@@ -78,6 +79,28 @@ namespace FrameLight {
             if(hook==IntPtr.Zero) throw new InvalidOperationException("无法接收 Windows 前台窗口事件");
             Application.ThreadException+=OnFailure;
             Changed();
+            RefreshGames();
+        }
+        void RefreshGames() {
+            if(scanning || closing)return;
+            scanning=true;
+            scanStatus="正在读取本机游戏列表…";
+            if(prefs!=null)prefs.ScanState(scanning,scanStatus);
+            ThreadPool.QueueUserWorkItem(delegate {
+                Detection next=null;
+                try {next=Detection.Scan();}
+                catch(Exception ex) {Settings.LastError(ex.ToString());}
+                Post(delegate {
+                    scanning=false;
+                    if(next!=null) {
+                        catalog=next;
+                        scanStatus=next.Partial?"部分安装记录未能读取，请重试":"上次刷新  "+DateTime.Now.ToString("HH:mm:ss")+"  ·  启动时自动刷新";
+                        // Invalidate pending matches without interrupting an active game.
+                        if(channel==null)FocusChanged();
+                    } else scanStatus="刷新失败，已保留原列表";
+                    if(prefs!=null)prefs.ScanState(scanning,scanStatus);
+                });
+            });
         }
         void BuildMenu() {
             menu=new ContextMenuStrip();
@@ -105,7 +128,8 @@ namespace FrameLight {
         }
         public void ShowPreferences() {
             if(prefs==null || prefs.IsDisposed) {
-                prefs=new Preferences(options,Changed);
+                prefs=new Preferences(options,Changed,RefreshGames);
+                prefs.ScanState(scanning,scanStatus);
                 prefs.FormClosed+=delegate {prefs=null;};
             }
             prefs.RefreshOptions();
@@ -154,22 +178,11 @@ namespace FrameLight {
             int process=Windows.Pid(h);
             if(process==0 || process==me) return;
             string cls=Windows.Class(h);
+            Detection snapshot=catalog;
             ThreadPool.QueueUserWorkItem(delegate {
                 string path=Windows.PathOf(process);
                 if(string.IsNullOrEmpty(path))return;
-                string key=path+"\0"+cls;
-                string match;
-                lock(cache) {
-                    if(!cache.TryGetValue(key,out match)) {
-                        try { match=Detection.Identify(path,cls); }
-                        catch(Exception ex) {Settings.LastError(ex.Message);return;}
-                        // Stores can briefly hold their manifests open during updates.
-                        if(match!=null) {
-                            if(cache.Count>=192)cache.Clear();
-                            cache[key]=match;
-                        }
-                    }
-                }
+                string match=snapshot.Identify(path,cls);
                 if(match!=null) Post(delegate {
                     if(serial!=generation || h!=Windows.GetForegroundWindow() || Windows.Pid(h)!=process ||
                        !options.Enabled || channel!=null) return;
@@ -178,7 +191,7 @@ namespace FrameLight {
                     delayed=match+" · 暂时没有可用帧，请检查 PresentMon 服务";
                     sharing=match+" · 共享 v3 帧流";
                     standalone=match+" · 仅采集帧率";
-                    channel=new Channel(pid,match=="Apex" || match=="原神",options.Threshold);
+                    channel=new Channel(pid,match=="Apex" || match=="原神",options.Threshold,options.FpsMs,options.LowMs);
                     updates.Start();
                     SetStatus(waiting);
                     Tick();

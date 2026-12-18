@@ -30,13 +30,15 @@ namespace FrameLight {
         public bool WarmingUp {get{return !received && Error==null && Now-start<4000;}}
         public string Error {get; private set;}
         public static double Now {get{return Stopwatch.GetTimestamp()*(1000.0/Stopwatch.Frequency);}}
-        public Channel(int gamePid, bool v3, int drop) {
+        public Channel(int gamePid, bool v3, int drop, int fpsMs=1000, int lowMs=5000) {
             pid=gamePid;
             file=MemoryMappedFile.CreateOrOpen(@"Local\FrameLight.v1."+pid,512);
             v=file.CreateViewAccessor(0,512);
             id=BitConverter.ToInt32(Guid.NewGuid().ToByteArray(),0)&Int32.MaxValue;
             if(id==0) id=1;
             lastGood=start=Now;
+            // Two unsigned millisecond windows in the spare word before recorder.
+            v.Write(504,fpsMs | (lowMs<<16));
             v.Write(4,drop); v.Write(8,start); v.Write(16,start);
             Thread.MemoryBarrier();
             v.Write(0,id);

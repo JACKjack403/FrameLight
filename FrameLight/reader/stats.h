@@ -37,10 +37,10 @@ class LiveStats {
         bool pending = false;
         int cachedLow = -1;
 
-        // Four cursors into a single ring. Only grow on a new high-water
+        // Sliding cursors into a single ring. Only grow on a new high-water
         // mark, without duplicating records for the overlapping windows.
         std::vector<Sample> ring;
-        std::size_t base = 0, low = 0, one = 0, recent = 0, end = 0;
+        std::size_t base = 0, low = 0, average = 0, recent = 0, end = 0;
 
         explicit Chain(std::uint64_t key) : id(key) {}
 
@@ -66,12 +66,12 @@ class LiveStats {
             return 1000. * (stop - first) / (at(stop - 1).time - from);
         }
 
-        void add(double t, double duration, bool displayed, int threshold) {
+        void add(double t, double duration, bool displayed, int threshold, int fpsMs, int lowMs) {
             const double from = t - duration;
             if (t <= last || (last && from < last - .05)) return;
             if (duration >= 2000 || (last && from > last + .05)) {
                 // A gap invalidates the baseline as well as the FPS readings.
-                base = low = one = recent = end = 0;
+                base = low = average = recent = end = 0;
                 start = last = holdUntil = 0;
                 pending = false;
                 cachedLow = -1;
@@ -82,8 +82,8 @@ class LiveStats {
             cachedLow = -1;
             push({t, duration, displayed});
             slide(base, 5500);
-            slide(low, 5000);
-            slide(one, 1000);
+            slide(low, lowMs);
+            slide(average, fpsMs);
             slide(recent, 500);
 
             // Check every interval so a dip and recovery in the same
@@ -101,7 +101,7 @@ class LiveStats {
 
         auto rank(double newest, bool previous) const {
             std::size_t i = end, displayed = 0;
-            while (i > one && at(i - 1).time > newest - 1000 + eps)
+            while (i > base && at(i - 1).time > newest - 1000 + eps)
                 displayed += at(--i).displayed;
             return std::make_tuple(end - i, displayed, previous);
         }
@@ -135,24 +135,30 @@ class LiveStats {
             return rounded(1000. * count / (sum + correction));
         }
 
-        Snapshot snapshot(std::vector<double>& slow) {
+        Snapshot snapshot(std::vector<double>& slow, int fpsMs, int lowMs) {
             if (!last) return {};
             int fps = -1;
-            if (last - start >= 100 - eps && end - one >= 3)
-                fps = rounded(rate(one, end));
-            if (cachedLow < 0 && end - low >= 100) cachedLow = lowRate(slow);
+            if (last - start >= 100 - eps && (end - average >= 3 || (fpsMs < 1000 && end - base >= 3)))
+                fps = rounded(rate(average, end));
+            if (cachedLow < 0 && (end - low >= 100 ||
+                (lowMs < 5000 && last - start >= lowMs - eps && end - low >= 3))) cachedLow = lowRate(slow);
             const bool alert = pending || holdUntil != 0;
             pending = false;
             return {last, fps, cachedLow, alert};
         }
     };
 
+    const int fpsMs, lowMs;
     int threshold = 25;
     std::optional<std::uint64_t> primary;
     std::vector<Chain> chains;
     std::vector<double> slow;
 
 public:
+    explicit LiveStats(int fps = 1000, int low = 5000)
+        : fpsMs(fps == 100 || fps == 250 || fps == 500 ? fps : 1000),
+          lowMs(low == 1000 || low == 2000 || low == 3000 ? low : 5000) {}
+
     void reset() {
         chains.clear();
         primary.reset();
@@ -172,7 +178,7 @@ public:
         if (!std::isfinite(t) || t <= 0 || !std::isfinite(duration) || duration <= 0) return;
         for (auto& c : chains) {
             if (c.id == key) {
-                c.add(t, duration, displayed, threshold);
+                c.add(t, duration, displayed, threshold, fpsMs, lowMs);
                 return;
             }
         }
@@ -180,14 +186,14 @@ public:
             chains.erase(std::min_element(chains.begin(), chains.end(),
                 [](const Chain& a, const Chain& b) { return a.last < b.last; }));
         chains.emplace_back(key);
-        chains.back().add(t, duration, displayed, threshold);
+        chains.back().add(t, duration, displayed, threshold, fpsMs, lowMs);
     }
 
     Snapshot snapshot() {
         if (chains.empty()) return {};
         if (chains.size() == 1) {
             primary = chains.front().id;
-            return chains.front().snapshot(slow);
+            return chains.front().snapshot(slow, fpsMs, lowMs);
         }
         double newest = 0;
         for (const auto& c : chains) newest = (std::max)(newest, c.last);
@@ -205,6 +211,6 @@ public:
         }
         for (auto& c : chains) if (&c != best) c.pending = false;
         primary = best->id;
-        return best->snapshot(slow);
+        return best->snapshot(slow, fpsMs, lowMs);
     }
 };

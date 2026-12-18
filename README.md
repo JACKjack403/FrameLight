@@ -8,11 +8,11 @@
 
 ## Windows x64 免编译版 ‧ Windows x64 · Ready to run
 
-[下载 / Download FrameLight v0.1.0 ZIP](https://github.com/JACKjack403/FrameLight/releases/download/v0.1.0/FrameLight-v0.1.0-win-x64.zip) · [版本记录 / Releases](https://github.com/JACKjack403/FrameLight/releases)
+[下载 / Download FrameLight v0.2.0 ZIP](https://github.com/JACKjack403/FrameLight/releases/download/v0.2.0/FrameLight-v0.2.0-win-x64.zip) · [版本记录 / Releases](https://github.com/JACKjack403/FrameLight/releases)
 
-完整解压到可写目录，双击 **Start-FrameLight.exe**。首次运行通过 Windows PowerShell 查询本机 Intel Graphics Software，校验并复制匹配的客户端到解压目录，启动器随后退出。无需 Python、编译器或管理员权限。程序未做代码签名。
+升级前请从托盘退出旧版。完整解压到可写目录，双击 **Start-FrameLight.exe**。首次运行通过 Windows PowerShell 查询本机 Intel Graphics Software，校验并复制匹配的客户端到解压目录，启动器随后退出。无需 Python、编译器或管理员权限。程序未做代码签名。
 
-Extract the entire ZIP to a writable folder and double-click **Start-FrameLight.exe**. On first launch, Windows PowerShell locates Intel Graphics Software on your PC. The launcher verifies and copies the matching client into the extracted folder, then exits. No Python, compiler or administrator privileges are required. The executables are unsigned.
+When upgrading, exit the previous version from the tray first. Extract the entire ZIP to a writable folder and double-click **Start-FrameLight.exe**. On first launch, Windows PowerShell locates Intel Graphics Software on your PC. The launcher verifies and copies the matching client into the extracted folder, then exits. No Python, compiler or administrator privileges are required. The executables are unsigned.
 
 **兼容性**　需要 Windows x64、.NET Framework 4.x 和已运行的 Intel Graphics Software 配套 PresentMon 服务。本机验证的 AppUp.IntelArcSoftware 版本为 26.40.2803.0，客户端为 2.5.1.1。其他版本可能无法匹配。请勿从不明网站下载 DLL。以下排查无需安装 FrameLight。
 
@@ -48,8 +48,8 @@ These observations come from one laptop. Other ROG models, drivers and monitorin
 
 On our dual-GPU laptop, performance monitoring repeatedly woke the idle iGPU. FrameLight subscribes only to foreground game frame events from the existing Intel PresentMon service. It skips temperature, power and GPU sensor queries, avoids game injection and global hotkeys, and leaves NVIDIA Instant Replay settings untouched.
 
-- 自动识别原神、Apex Legends 和部分 Steam、Epic、EA 游戏。判断不明确时隐藏。独占全屏可能挡住独立浮窗。<br>Automatically recognizes Genshin Impact, Apex Legends and some Steam, Epic and EA games. The overlay stays hidden when recognition is uncertain. Exclusive fullscreen may cover it.
-- FPS 统计最近 1 秒。1% Low 取最近 5 秒最慢 1% 帧间隔的平均值再换算成帧率，至少需要 100 个样本。<br>FPS uses the last second. For 1% Low, FrameLight averages the slowest 1% of frame intervals over the last five seconds and converts that average to FPS. It needs at least 100 intervals.
+- FrameLight 支持原神、Apex Legends、星布谷地及部分 Steam、Epic 和 EA 游戏。每次启动读取一次本机安装信息，新装游戏后可在设置中点「刷新游戏列表」。切换窗口时只在内存中匹配游戏，没有定时扫描任务。独占全屏可能遮挡浮窗。<br>FrameLight recognizes Genshin Impact, Apex Legends, Petit Planet and some Steam, Epic and EA games. It scans once at launch. Use “刷新游戏列表” in Settings to detect new installations. Foreground changes use the in-memory list. Exclusive fullscreen may hide the overlay.
+- 可分别设置 FPS（0.1、0.25、0.5、1 秒）与 1% Low（1、2、3、5 秒），默认 1 秒和 5 秒。低帧按最慢 1% 帧间隔的平均值换算。默认需 100 个间隔，短档填满时间窗口后只需至少 3 个间隔。例如 60 FPS 时，1 秒档的低帧由最慢的一帧决定。<br>FrameLight offers separate FPS (0.1, 0.25, 0.5 or 1 s) and 1% Low (1, 2, 3 or 5 s) windows. Defaults are 1 s and 5 s. Low FPS uses the mean of the slowest 1% of intervals. The default requires 100 intervals. Shorter windows can use as few as three intervals once full. At 60 FPS, the one-second low reflects the slowest frame.
 - 最近 0.5 秒帧率相比此前 5 秒下降 25% 时变红至少 2 秒。可选 15%、25%、35% 或关闭。<br>Both numbers turn red for at least two seconds if FPS in the latest half second drops by 25% against the preceding five seconds. Choose 15%, 25%, 35% or off.
 - 浮窗读取上限 10 Hz，数值、位置和颜色没变就不重绘。实际延迟取决于服务交付。<br>The overlay checks for results at up to 10 Hz and redraws only when values, position or color change. Actual latency depends on service delivery.
 
@@ -76,7 +76,7 @@ The client uses `\\.\pipe\pm2_igs` and API 3.3. Compare the SHA-256 digest with 
 
 Click the tray icon for settings or right-click to exit. Launch at sign-in is optional. The frame reader starts and stops automatically. Standalone mode requires neither Python nor a separate recorder.
 
-## 性能快照 ‧ Performance snapshot
+## v0.1.0 性能快照 ‧ v0.1.0 performance snapshot
 
 同一台笔记本上用隐藏 D3D11 窗口模拟 165 → 60 → 165 FPS，模拟前台状态，旧版和新版各两轮。托盘和采帧进程合计工作集从 58.3 降至 44.3 MiB，私有工作集从 15.1 降至 7.6 MiB。平均 CPU 从 0.037% 降至 0.014%（16 逻辑处理器整机口径）。这些数字不包含共享 Intel 服务。不同场景的服务占用和首批帧延迟有波动，一轮新版测试未捕获掉帧提醒。实际游戏表现取决于系统配置。
 

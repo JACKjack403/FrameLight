@@ -13,12 +13,13 @@ struct Page {
     uint32_t epoch, worker, source;
     double published, frame;
     int fps, low, red, state;
-    char error[436];
+    char error[432];
+    volatile uint16_t fpsMs, lowMs;
     volatile uint32_t recorder;
 };
 static_assert(sizeof(Page) == 512 && offsetof(Page, sequence) == 24 &&
               offsetof(Page, published) == 40 && offsetof(Page, error) == 72 &&
-              offsetof(Page, recorder) == 508);
+              offsetof(Page, fpsMs) == 504 && offsetof(Page, recorder) == 508);
 
 double clockScale() {
     LARGE_INTEGER frequency;
@@ -87,7 +88,7 @@ struct Relay {
         if (!wanted() || !foreground(pid)) return;
         publish(now(), 1);
         const double start = page.start;
-        LiveStats stats;
+        LiveStats stats(page.fpsMs, page.lowMs);
         pm::Reader reader;
         reader.open(pid);
         // One-shot wait, like the previous reader's sleep(0.080).

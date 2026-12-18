@@ -12,6 +12,8 @@ namespace FrameLight {
         static readonly string FilePath=Path.Combine(Home,"display.ini");
         public static readonly int[] Fonts={15,18,22};
         public static readonly int[] Drops={15,25,35,0};
+        public static readonly int[] FpsWindows={100,250,500,1000}, LowWindows={1000,2000,3000,5000};
+        public int FpsMs=1000, LowMs=5000;
         public bool Enabled=true;
         public int FontSize=18, Threshold=25;
         public bool Auto {
@@ -35,6 +37,8 @@ namespace FrameLight {
                 string[] item=s.Split('=');
                 int n;
                 if(item.Length!=2 || !int.TryParse(item[1],out n))continue;
+                if(item[0]=="FpsMs" && Array.IndexOf(FpsWindows,n)>=0) FpsMs=n;
+                if(item[0]=="LowMs" && Array.IndexOf(LowWindows,n)>=0) LowMs=n;
                 if(item[0]=="Enabled") Enabled=n!=0;
                 if(item[0]=="Font" && Array.IndexOf(Fonts,n)>=0) FontSize=n;
                 if(item[0]=="Drop" && Array.IndexOf(Drops,n)>=0) Threshold=n;
@@ -43,7 +47,7 @@ namespace FrameLight {
         public void Save() {
             Directory.CreateDirectory(Home);
             string name=FilePath+".new";
-            File.WriteAllLines(name,new[]{"Enabled="+(Enabled?1:0),"Font="+FontSize,"Drop="+Threshold});
+            File.WriteAllLines(name,new[]{"Enabled="+(Enabled?1:0),"Font="+FontSize,"Drop="+Threshold,"FpsMs="+FpsMs,"LowMs="+LowMs});
             if(File.Exists(FilePath)) File.Replace(name,FilePath,null);
             else File.Move(name,FilePath);
         }
