@@ -191,11 +191,18 @@ namespace FrameLight {
                     delayed=match+" · 暂时没有可用帧，请检查 PresentMon 服务";
                     sharing=match+" · 共享 v3 帧流";
                     standalone=match+" · 仅采集帧率";
-                    channel=new Channel(pid,match=="Apex" || match=="原神",options.Threshold,options.FpsMs,options.LowMs);
-                    updates.Start();
+                    channel=new Channel(pid,match=="Apex" || match=="原神",options.Threshold,
+                                        options.FpsMs,options.LowMs,FrameChanged);
                     SetStatus(waiting);
                     Tick();
                 });
+            });
+        }
+        void FrameChanged(Channel sender) {
+            Post(delegate {
+                if(channel!=sender) return; // A previous foreground session ended.
+                sender.OnSignal();
+                Tick();
             });
         }
         void Tick() {
@@ -203,7 +210,9 @@ namespace FrameLight {
             if(Windows.GetForegroundWindow()!=target || Windows.Pid(target)!=pid) {FocusChanged();return;}
             Point corner;
             Frame frame=channel.Read(options.Threshold);
-            bool pending=frame==null && channel.WarmingUp;
+            updates.Interval=channel.NextCheck;
+            updates.Start();
+            bool pending=frame==null && (channel.WarmingUp || channel.Stale);
             if((frame==null && !pending) || !Windows.Corner(target,out corner)) {
                 if(hud!=null)hud.Hide();
                 if(channel.Error!=null) Report("采帧不可用 · "+channel.Error);
@@ -214,6 +223,7 @@ namespace FrameLight {
             if(Windows.GetForegroundWindow()!=target) {FocusChanged();return;}
             if(pending) {
                 hud.Render(target,corner,options.FontSize,-1,-1,false);
+                if(channel.Stale) SetStatus(waiting);
                 return;
             }
             hud.Render(target,corner,options.FontSize,frame.Fps,frame.Low,frame.Red);

@@ -13,11 +13,25 @@ namespace FrameLight {
         public bool Red;
     }
 
-    // 每个前台游戏进程使用独立共享页。浮窗只读最新结果，记录器无需等待界面。
+    // A shared page for this particular foreground PID. No disk tailing,
+    // per-frame IPC, pipe backlog, or dependency of the recorder on this UI.
     internal sealed class Channel : IDisposable {
-        public const int DisplayInterval=100;
+        public const int DisplayInterval=200;
+        const int HealthInterval=1000;
         readonly MemoryMappedFile file;
         readonly MemoryMappedViewAccessor v;
+        readonly EventWaitHandle changed, stop;
+        readonly RegisteredWaitHandle listener;
+        int queued;
+        bool signalled;
+        public int NextCheck {
+            get {
+                // The optional v3 writer and older readers do not send events.
+                if(!signalled || Stale || v.ReadInt32(508)!=0 || v.ReadInt32(36)!=1) return DisplayInterval;
+                double remaining=redUntil-Now;
+                return remaining>0 && remaining<HealthInterval ? (int)Math.Ceiling(remaining) : HealthInterval;
+            }
+        }
         readonly int id, pid;
         readonly double start;
         Process owned;
@@ -27,15 +41,26 @@ namespace FrameLight {
         bool oldRed;
         Frame current;
         bool received;
+        public bool Stale {get; private set;}
         public bool WarmingUp {get{return !received && Error==null && Now-start<4000;}}
         public string Error {get; private set;}
         public static double Now {get{return Stopwatch.GetTimestamp()*(1000.0/Stopwatch.Frequency);}}
-        public Channel(int gamePid, bool v3, int drop, int fpsMs=1000, int lowMs=5000) {
+        public Channel(int gamePid, bool v3, int drop, int fpsMs=1000, int lowMs=5000,
+                       Action<Channel> notify=null) {
             pid=gamePid;
-            file=MemoryMappedFile.CreateOrOpen(@"Local\FrameLight.v1."+pid,512);
+            string name=@"Local\FrameLight.v1."+pid;
+            file=MemoryMappedFile.CreateOrOpen(name,512);
             v=file.CreateViewAccessor(0,512);
             id=BitConverter.ToInt32(Guid.NewGuid().ToByteArray(),0)&Int32.MaxValue;
             if(id==0) id=1;
+            string session=name+"."+id;
+            stop=new EventWaitHandle(false,EventResetMode.ManualReset,session+".stop");
+            if(notify!=null) {
+                changed=new EventWaitHandle(false,EventResetMode.AutoReset,session+".changed");
+                listener=ThreadPool.RegisterWaitForSingleObject(changed,delegate {
+                    if(Interlocked.Exchange(ref queued,1)==0) notify(this);
+                },null,Timeout.Infinite,false);
+            }
             lastGood=start=Now;
             // Two unsigned millisecond windows in the spare word before recorder.
             v.Write(504,fpsMs | (lowMs<<16));
@@ -44,6 +69,10 @@ namespace FrameLight {
             v.Write(0,id);
             launchAt=start+(v.ReadInt32(508)!=0 || (v3 && RecorderLikely()) ? 3400 : 0);
             if(launchAt==start) Spawn();
+        }
+        public void OnSignal() {
+            Interlocked.Exchange(ref queued,0);
+            signalled=true;
         }
         bool RecorderLikely() {
             if(SystemInformation.PowerStatus.PowerLineStatus!=PowerLineStatus.Online ||
@@ -87,6 +116,7 @@ namespace FrameLight {
             }
             Thread.MemoryBarrier();
             if(seq!=v.ReadInt32(24)) return current;
+            Stale=false;
             if(failure!=null) { Error=failure; return current=null; }
             if(session!=id || state==0 || now-beat>3700) {
                 if(now>=launchAt && Error==null) Spawn();
@@ -95,6 +125,12 @@ namespace FrameLight {
             Error=null;
             if(time<=0 || time<start || now-time>4800 || fps<1) {
                 oldRed=false; redUntil=0;
+                return current=null;
+            }
+            // The reader can still be alive while the service has no new frames.
+            // Match staleMs in main.cpp. Keep the v3 recorder's cadence intact.
+            if(kind==1 && now-time>=1000) {
+                Stale=true;
                 return current=null;
             }
             received=true;
@@ -112,6 +148,10 @@ namespace FrameLight {
         public void Dispose() {Close(true);}
         public void Close(bool wait) {
             if(v.ReadInt32(0)==id) v.Write(0,0);
+            stop.Set();
+            if(listener!=null) listener.Unregister(null);
+            if(changed!=null) changed.Dispose();
+            stop.Dispose();
             v.Dispose(); file.Dispose();
             if(owned!=null) {
                 Process p=owned;

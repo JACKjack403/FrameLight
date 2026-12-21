@@ -127,7 +127,9 @@ public:
         buffer.resize(capacity * stride);
         // As in v3, keep receiving frames at the service's current rate if
         // another client or the service refuses this session's flush hint.
-        adjusted = flush(session, 80) == 0;
+        // This requests ETW buffer delivery only. It leaves all hardware
+        // telemetry settings untouched and is released with this session.
+        adjusted = flush(session, 120) == 0;
     }
 
     ~Reader() {

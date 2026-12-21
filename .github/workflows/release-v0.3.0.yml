@@ -1,0 +1,41 @@
+name: Publish FrameLight v0.3.0
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release-v0.3.0.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'JACKjack403/FrameLight' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: JACKjack403/FrameLight
+    steps:
+      - name: Verify and publish the Windows x64 archive
+        run: |
+          set -euo pipefail
+          file=FrameLight-v0.3.0-win-x64.zip
+          gh api --jq '.content' "repos/$GH_REPO/contents/downloads/$file?ref=$GITHUB_SHA" | base64 --decode > "$file"
+          echo "f0592f80e0de9f01ec796c8f21bfaa8e66b0c10a1c7d77e81d536c2b3667ce8c  $file" > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          unzip -tq "$file"
+          cat > notes.md <<'NOTES'
+          减少采帧空读，处理过期帧和断流恢复。仅一行数字变化时，浮窗尝试只更新该行。
+
+          FrameLight reduces empty reads, handles stale data and stream recovery, and redraws only the changed row when possible.
+
+          **Windows x64 免编译版 · Ready to run**
+
+          升级前请从托盘退出旧版。下载并完整解压 `FrameLight-v0.3.0-win-x64.zip`，双击 **Start-FrameLight.exe**。需匹配的 Intel Graphics Software 和 PresentMon 服务。启动器会校验并复制本机客户端。程序未签名。
+
+          Exit the old version from the tray before upgrading. Extract the entire Windows ZIP to a writable folder and run **Start-FrameLight.exe**. The launcher verifies and copies the client from your compatible Intel Graphics Software installation. The PresentMon service must be running. The executables are unsigned.
+          NOTES
+          if ! gh release view v0.3.0 >/dev/null 2>&1; then
+            gh release create v0.3.0 "$file" SHA256SUMS.txt --target "$GITHUB_SHA" --latest \
+              --title 'FrameLight v0.3.0 · 采帧与浮窗优化 | Frame capture and overlay updates · Windows x64' --notes-file notes.md
+          fi
+          gh release download v0.3.0 --pattern "$file" --dir verify
+          (cd verify && sha256sum -c ../SHA256SUMS.txt)

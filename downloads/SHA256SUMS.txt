@@ -1,2 +1,3 @@
 75e23d42ac2ff330fffd0897377ca4f8f081f63df9938ee0c7b5ac94ba6eb413  FrameLight-v0.1.0-win-x64.zip
 14fc9b0f4c7f6267676fdcfd6abe87d997e0ed2e8b829daff10e00180acd46f4  FrameLight-v0.2.0-win-x64.zip
+f0592f80e0de9f01ec796c8f21bfaa8e66b0c10a1c7d77e81d536c2b3667ce8c  FrameLight-v0.3.0-win-x64.zip

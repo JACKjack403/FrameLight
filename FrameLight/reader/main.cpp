@@ -3,6 +3,26 @@
 #include <charconv>
 
 namespace {
+constexpr DWORD readIntervalMs = 200;
+constexpr double staleMs = 1000;
+// A late batch has already used part of the normal wait. Shorten the next
+// wait according to the newest actual present, never the batch arrival time.
+DWORD nextWait(double at, double start, double frame, int fps=0, bool received=false) {
+    const double age = at - (frame > 0 ? frame : start);
+    if (age > 2400) return readIntervalMs;
+    if (frame <= 0) return 75;
+    // Only spend extra wakeups on a gap. Never change the telemetry rate
+    // or reconnect to the service to try to force a queued frame through.
+    if (age >= 700) return 32;
+    // A fresh batch normally arrives once per ETW period. At lower FPS its
+    // newest timestamp is older by another frame interval or two. Avoid
+    // repeatedly waking just before the next batch. Do not delay gap recovery.
+    if (received && fps>0 && age<275) {
+        const double allowance = std::clamp(1800. / fps - 6., 0., 24.);
+        return DWORD(std::clamp(275. + allowance - age, 95., double(readIntervalMs)));
+    }
+    return DWORD(std::clamp(275.0 - age, 55.0, double(readIntervalMs)));
+}
 // Same 512-byte mapping and mutex as game_live.Relay. Only one reader can
 // own a PID. v3 sets recorder before waiting, so a handoff never double-reads.
 struct Page {
@@ -54,8 +74,18 @@ bool foreground(uint32_t pid) {
 struct Relay {
     Page& page;
     const uint32_t pid, epoch;
+    HANDLE changed, stop;
     const DWORD worker = GetCurrentProcessId();
     double lastPublish = 0;
+    double alertUntil = 0;
+    Snapshot previous{};
+    int previousState = 0;
+    bool stale = false;
+
+    bool needsPublish(double at) const {
+        return at - lastPublish >= 1000 ||
+               (!stale && previous.time > 0 && at - previous.time >= staleMs);
+    }
 
     bool wanted() const {
         const double beat = page.beat;
@@ -65,6 +95,14 @@ struct Relay {
 
     void publish(double at, int state, Snapshot s = {}, const char* error = nullptr) {
         if (page.activation != epoch) return;
+        // Even a dip and recovery in one batch must survive a delayed UI read.
+        if (state != 1 || s.fps < 1 || !page.threshold) alertUntil = 0;
+        else if (s.alert && !previous.alert) alertUntil = at + 2000;
+        s.alert = s.alert || at < alertUntil;
+        const bool expired = state == 1 && s.time > 0 && at - s.time >= staleMs;
+        // Wake the HUD on both edges, even when the recovered FPS is identical.
+        const bool notify = expired != stale || state != previousState || previous.fps != s.fps ||
+                            previous.low != s.low || previous.alert != s.alert;
         const uint32_t next = (uint32_t(page.sequence) + 2u) & ~1u;
         InterlockedExchange(&page.sequence, LONG(next - 1));
         page.epoch = epoch;
@@ -82,6 +120,10 @@ struct Relay {
             page.error[length] = 0;
         }
         InterlockedExchange(&page.sequence, LONG(next));
+        previous = s;
+        previousState = state;
+        stale = expired;
+        if (notify && changed) SetEvent(changed);
     }
 
     void run() {
@@ -91,10 +133,10 @@ struct Relay {
         LiveStats stats(page.fpsMs, page.lowMs);
         pm::Reader reader;
         reader.open(pid);
-        // One-shot wait, like the previous reader's sleep(0.080).
-        // No spinning or global timer resolution changes.
-        pm::Handle timer(CreateWaitableTimerExW(nullptr, nullptr, 2, TIMER_MODIFY_STATE | SYNCHRONIZE));
-        double lastInput = 0, lastFrame = 0;
+        // This worker only consumes completed events. Let the foreground
+        // renderer run first if both threads need the same CPU.
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+        double lastInput = 0;
         bool dirty = false;
         while (wanted() && foreground(pid)) {
             const auto count = reader.read();
@@ -103,7 +145,7 @@ struct Relay {
             stats.setThreshold(page.threshold);
             if (lastInput && at - lastInput > 3200) {
                 stats.reset();
-                lastFrame = lastInput = 0;
+                lastInput = 0;
                 dirty = false;
                 publish(at, 1);
             }
@@ -120,19 +162,20 @@ struct Relay {
                 lastInput = at;
                 dirty = true;
             }
-            if ((dirty && (!lastFrame || at - lastPublish >= 55)) || at - lastPublish >= 1000) {
-                auto result = stats.snapshot();
-                publish(at, 1, result);
-                lastFrame = result.time;
+            // Drain backlogged frames before publishing one consistent snapshot.
+            if (count == pm::Reader::capacity) continue;
+            if (dirty || needsPublish(at)) {
+                publish(at, 1, stats.snapshot());
                 dirty = false;
             }
-            if (count == pm::Reader::capacity) continue;
-            LARGE_INTEGER due;
-            due.QuadPart = -800000;
-            if (!timer.value || !SetWaitableTimer(timer.value, &due, 0, nullptr, nullptr, FALSE))
-                Sleep(80);
-            else if (WaitForSingleObject(timer.value, 1000) != WAIT_OBJECT_0)
-                throw std::runtime_error("FrameLight timer failed");
+            // The tray can interrupt the wait immediately on focus loss.
+            const DWORD timeout = nextWait(at,start,previous.time,previous.fps,count!=0);
+            if (!stop) Sleep(timeout); // older clients and test probes
+            else {
+                DWORD result = WaitForSingleObject(stop, timeout);
+                if (result == WAIT_OBJECT_0) break;
+                if (result != WAIT_TIMEOUT) throw std::runtime_error("FrameLight wait failed");
+            }
         }
     }
 };
@@ -159,7 +202,10 @@ int main(int argc, char** argv) {
     auto page = static_cast<Page*>(MapViewOfFile(map.value, FILE_MAP_WRITE, 0, 0, sizeof(Page)));
     int result = 0;
     if (page) {
-        Relay relay{*page, pid, epoch};
+        const auto session = name + L"." + std::to_wstring(epoch);
+        pm::Handle changed(OpenEventW(EVENT_MODIFY_STATE, FALSE, (session + L".changed").c_str()));
+        pm::Handle stop(OpenEventW(SYNCHRONIZE, FALSE, (session + L".stop").c_str()));
+        Relay relay{*page, pid, epoch, changed.value, stop.value};
         try {
             relay.run();
             if (relay.lastPublish) relay.publish(now(), 0);
