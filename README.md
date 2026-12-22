@@ -18,6 +18,22 @@ When upgrading, exit the previous version from the tray first. Extract the entir
 
 **Compatibility** · Requires Windows x64, .NET Framework 4.x and the matching PresentMon service bundled with Intel Graphics Software. We tested AppUp.IntelArcSoftware 26.40.2803.0 with client 2.5.1.1. Other versions may be incompatible. Avoid DLLs from unknown sources. You can follow the troubleshooting steps below without installing FrameLight.
 
+## 怎么看这两行数字？ ‧ Reading the overlay
+
+| 显示 / Display | 中文 | English |
+| --- | --- | --- |
+| FPS | 默认看最近 1 秒的帧率，反映当前画面有多流畅。 | The frame rate over the last second by default. |
+| 1% Low | 默认看最近 5 秒，把最慢 1% 的帧间隔取平均，再换算成帧率。偶尔卡一下时，这个数字可能比 FPS 低很多。 | By default, FrameLight averages the slowest 1% of frame intervals over five seconds and converts that time to FPS. A brief hitch can pull this number well below the current FPS. |
+| 两行变红 / Red alert | 默认比较最近半秒与此前 5 秒的帧率。下降达到 25% 时，两行数字至少变红 2 秒。 | By default, both numbers turn red for at least two seconds when FPS over the last half second falls by 25% or more relative to the preceding five seconds. |
+
+例如，此前 5 秒平均为 120 FPS，最近半秒降到 85 FPS，就会触发默认提醒。若帧率一直稳定在 60 FPS，单凭这个数值不会触发提醒。单击托盘图标可以调整提醒阈值和统计时间。
+
+For example, a drop from 120 FPS to 85 FPS triggers the default alert. A steady 60 FPS alone won’t trigger it. Click the tray icon to adjust the threshold and time windows.
+
+**看不到浮窗？** 确认游戏窗口在前台。新装的游戏可在设置里点「刷新游戏列表」。如果独占全屏挡住了浮窗，可以试试无边框窗口模式。
+
+**No overlay?** Bring the game to the foreground. For a newly installed game, click “刷新游戏列表” (Refresh game list) in Settings. If exclusive fullscreen hides the overlay, try borderless windowed mode.
+
 ## 华硕 ROG 幻 16 Air GU605CM 独显直连仍周期性掉帧，CPU 降频、功耗骤降怎么办？
 
 **ASUS ROG Zephyrus G16 GU605CM — Why do FPS, CPU clocks and power dip periodically even in dGPU-only mode?**
